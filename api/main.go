@@ -271,8 +271,7 @@ func Run() {
 		brc20API.GET("/brc20/:ticker/tx/:txid/history",
 			cache.CacheByRequestURI(store, 2*time.Second, ops), controller.GetBRC20TickerHistoryByTxID)
 
-		brc20API.POST("/brc20/tickers-info",
-			cache.CacheByRequestURI(store, 2*time.Second, ops), controller.GetBRC20TickersInfo)
+		brc20API.POST("/brc20/tickers-info", controller.GetBRC20TickersInfo)
 
 		brc20API.GET("/brc20/:ticker/info",
 			cache.CacheByRequestURI(store, 2*time.Second, ops), controller.GetBRC20TickerInfo)
