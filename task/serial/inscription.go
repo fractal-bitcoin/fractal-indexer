@@ -329,7 +329,7 @@ func ParseBlockTxNFTsInAndOutSerial(block *model.Block) {
 			inFee := true
 			satOutputOffset := uint64(0)
 			satPointer := nft.InputOffset
-			if nft.HasPointer && nft.Pointer < satOutputAmount {
+			if nft.HasPointer && !nft.IsPointerOverflow && nft.Pointer < satOutputAmount {
 				satPointer = nft.Pointer
 			}
 			for vout := range tx.TxOuts {

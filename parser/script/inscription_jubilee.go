@@ -233,10 +233,18 @@ func ExtractPkScriptForNFTJubilee(pkScript []byte, nfts []NFTData) []NFTData {
 						nft.MetaProtocol = append([]byte{}, data...)
 						nft.HasMetaProtocal = true
 					} else if dataTag[0] == ORDINALS_TAG_POINTER {
-						var pointer [8]byte
-						copy(pointer[:], data)
-						nft.Pointer = binary.LittleEndian.Uint64(pointer[:])
 						nft.HasPointer = true
+						for i := 8; i < len(data); i++ {
+							if data[i] != 0 {
+								nft.IsPointerOverflow = true
+								break
+							}
+						}
+						if !nft.IsPointerOverflow {
+							var pointer [8]byte
+							copy(pointer[:], data)
+							nft.Pointer = binary.LittleEndian.Uint64(pointer[:])
+						}
 					}
 				} else {
 					if dataTag[0] == ORDINALS_TAG_METADATA {
