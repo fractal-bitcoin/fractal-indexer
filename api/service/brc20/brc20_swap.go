@@ -55,6 +55,7 @@ func getLatestBRC20SwapInscriptionCount() (number int, err error) {
 
 func inscriptionBRC20SwapResultSRF(rows *sql.Rows) (interface{}, error) {
 	brc20 := brc20swapIndexer.CacheContentBodyPool.Get().(*brc20swapModel.InscriptionBRC20Data)
+	*brc20 = brc20swapModel.InscriptionBRC20Data{}
 
 	var ret model.NFTCreatePoint
 	var contentCode uint8
