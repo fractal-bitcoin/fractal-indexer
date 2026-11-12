@@ -1,10 +1,72 @@
 package decimal_test
 
 import (
+	"fmt"
+	"math"
 	"testing"
 
 	"fractal-indexer/api/lib/brc20_swap/decimal"
+	"fractal-indexer/api/lib/brc20_swap/uint128"
 )
+
+func TestFromUint128(t *testing.T) {
+	testCases := []struct {
+		hi, lo uint64
+		want   string
+	}{
+		{0, 1, "1"},
+		{0, math.MaxUint64, "18446744073709551615"},
+		{1, 0, "18446744073709551616"},
+		{1, 1, "18446744073709551617"},
+		{math.MaxUint64, math.MaxUint64, "340282366920938463463374607431768211455"},
+	}
+	for p := uint8(0); p <= decimal.MAX_PRECISION; p++ {
+		t.Run(fmt.Sprintf("precision_%d", p), func(t *testing.T) {
+			if got := decimal.FromUint128(uint128.Decimal{Precision: p}); got != nil {
+				t.Fatalf("zero conversion = %v, want nil", got)
+			}
+			for _, tc := range testCases {
+				u := uint128.Decimal{Precision: p, Hi: tc.hi, Lo: tc.lo}
+				got := decimal.FromUint128(u)
+				if got == nil {
+					t.Fatal("nonzero conversion returned nil")
+				}
+				if got.Precision != p || got.Value.String() != tc.want {
+					t.Errorf("Hi=%d Lo=%d: precision=%d value=%s, want precision=%d value=%s",
+						u.Hi, u.Lo, got.Precision, got.Value, p, tc.want)
+				}
+				if back := got.Uint128(); back != u {
+					t.Errorf("round trip: got Hi=%d Lo=%d precision=%d, want Hi=%d Lo=%d precision=%d",
+						back.Hi, back.Lo, back.Precision, u.Hi, u.Lo, u.Precision)
+				}
+			}
+		})
+	}
+}
+
+func TestFromUint128DerivedValues(t *testing.T) {
+	max, err := uint128.FromString("100", 18)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit, err := uint128.FromString("1", 18)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := decimal.FromUint128(max)
+	if got := d.String(); got != "100" {
+		t.Errorf("converted value = %s, want 100", got)
+	}
+	if got := d.Div(decimal.FromUint128(limit)).Uint64(); got != 100 {
+		t.Errorf("MaxMintTimes = %d, want 100", got)
+	}
+	if got := d.Mul(decimal.NewDecimal(999, 3)).Div(decimal.NewDecimal(1000, 3)).Uint128().String(); got != "99.9" {
+		t.Errorf("Max999 = %s, want 99.9", got)
+	}
+	if got := d.Mul(decimal.NewDecimal(3, 0)).Uint128().String(); got != "300" {
+		t.Errorf("mint count product = %s, want 300", got)
+	}
+}
 
 func TestNewDecimalFromString(t *testing.T) {
 	testCases := []struct {
