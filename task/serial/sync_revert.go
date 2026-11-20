@@ -55,7 +55,7 @@ func SyncBlockRevert(block *model.Block) {
 	// op=1: new outputs (skip unspendable zero-value outputs and standard dust outputs).
 	// Standard dust outputs are intentionally absent from Pika, so the reorg DEL is a no-op;
 	// omitting op=1 rows for them reduces WAL size without affecting correctness.
-	for _, tx := range block.Txs[1:] {
+	for _, tx := range block.Txs {
 		for idx := range tx.TxOuts {
 			output := &tx.TxOuts[idx]
 			if output.LockingScriptUnspendable && output.Satoshi == 0 {
