@@ -124,7 +124,7 @@ func (g *BRC20ModuleIndexer) ProcessCommitFunctionSwap(moduleInfo *model.BRC20Mo
 				pool.TickBalance[tokenOutIdx].Sub(tokenOutAmt)).Add(
 				decimal.NewDecimal(1, tokenInAmt.Precision))
 		}
-		amountInMax := tokenInAmt.Mul(decimal.NewDecimal(1000, 3).Add(slippageAmt))
+		amountInMax := tokenInAmt.Mul(decimal.NewDecimal(1000, 3).Add(slippageAmt)).Div(decimal.NewDecimal(1000, 3))
 		if amountInMax.Cmp(amountIn) < 0 {
 			log.Printf("user[%s], amountIn: %s > expect: %s", f.Address, amountIn, amountInMax)
 			return errors.New("swap: slippage error")

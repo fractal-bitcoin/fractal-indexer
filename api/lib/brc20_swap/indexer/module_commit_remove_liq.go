@@ -77,12 +77,12 @@ func (g *BRC20ModuleIndexer) ProcessCommitFunctionRemoveLiquidity(moduleInfo *mo
 
 	// Slippage Check
 	amt0 := pool.TickBalance[token0Idx].Mul(tokenLpAmt).Div(poolLpBalance)
-	if amt0.Cmp(token0Amt.Sub(token0Amt.Mul(slippageAmt))) < 0 {
+	if amt0.Cmp(token0Amt.Mul(decimal.NewDecimal(1000, 3).Sub(slippageAmt)).Div(decimal.NewDecimal(1000, 3))) < 0 {
 		log.Printf("user[%s], token0: %s, expect: %s", f.Address, amt0, token0Amt)
 		return errors.New("removeLiq: over slippage")
 	}
 	amt1 := pool.TickBalance[token1Idx].Mul(tokenLpAmt).Div(poolLpBalance)
-	if amt1.Cmp(token1Amt.Sub(token1Amt.Mul(slippageAmt))) < 0 {
+	if amt1.Cmp(token1Amt.Mul(decimal.NewDecimal(1000, 3).Sub(slippageAmt)).Div(decimal.NewDecimal(1000, 3))) < 0 {
 		log.Printf("user[%s], token1: %s, expect: %s", f.Address, amt1, token1Amt)
 		return errors.New("removeLiq: over slippage")
 	}
