@@ -32,19 +32,76 @@ func ExtractPkScript_next(pkScript []byte) (data []byte, size uint, op, finish, 
 	return nil, size, true, false, true
 }
 
+// NFTWitnessScript locates the script and control block after removing an annex.
+// The returned slices alias the serialized witness.
+func NFTWitnessScript(witness []byte) (script, control []byte, stackSize uint) {
+	count, offset := decodeWitnessVarInt(witness)
+	if count < 2 {
+		return nil, nil, 0
+	}
+
+	var last [3][]byte
+	for i := uint(0); i < count; i++ {
+		size, prefix := decodeWitnessVarInt(witness[offset:])
+		if prefix == 0 || size > uint(len(witness))-offset-prefix {
+			return nil, nil, 0
+		}
+		offset += prefix
+		last[0], last[1], last[2] = witness[offset:offset+size], last[0], last[1]
+		offset += size
+	}
+	if offset != uint(len(witness)) {
+		return nil, nil, 0
+	}
+	if len(last[0]) > 0 && last[0][0] == 0x50 {
+		if count < 3 {
+			return nil, nil, 0
+		}
+		return last[2], last[1], count - 3
+	}
+	return last[1], last[0], count - 2
+}
+
+// VerifiedTapScriptKey assumes the witness came from a block validated under
+// Taproot consensus rules. Only the prevout scriptPubKey's type is used.
+func VerifiedTapScriptKey(prevout, scriptSig, witness []byte) []byte {
+	if len(scriptSig) != 0 || len(prevout) != 34 ||
+		prevout[0] != txscript.OP_1 || prevout[1] != txscript.OP_DATA_32 {
+		return nil
+	}
+	script, control, stackSize := NFTWitnessScript(witness)
+	if len(script) <= 35 || script[0] != txscript.OP_DATA_32 ||
+		script[33] != txscript.OP_CHECKSIGVERIFY || script[34] < txscript.OP_1 || script[34] > txscript.OP_8 {
+		return nil
+	}
+	if stackSize == 0 || len(control) < 33 || len(control) > 33+32*128 ||
+		(len(control)-33)%32 != 0 || control[0]&0xfe != byte(txscript.BaseLeafVersion) {
+		return nil
+	}
+
+	// The prefix ends on an opcode boundary and contains no OP_SUCCESSx.
+	tokenizer := txscript.MakeScriptTokenizer(0, script[35:])
+	for tokenizer.Next() {
+		op := tokenizer.Opcode()
+		// BIP342 OP_SUCCESSx, including opcodes in unexecuted branches.
+		switch {
+		case op == 80, op == 98, op >= 126 && op <= 129,
+			op >= 131 && op <= 134, op >= 137 && op <= 138,
+			op >= 141 && op <= 142, op >= 149 && op <= 153,
+			op >= 187 && op <= 254:
+			return nil
+		}
+	}
+	if tokenizer.Err() != nil {
+		return nil
+	}
+	return script[:35]
+}
+
 func ExtractPkScriptForNFTJubilee(pkScript []byte, nfts []NFTData) []NFTData {
 	length := len(pkScript)
 	if length == 0 {
 		return nfts
-	}
-
-	isPubKeyVerify := false
-	var tapScriptPk []byte
-	if pkScript[0] == 32 && length > 1+32+1+1 {
-		tapScriptPk = pkScript[:35] // zero-copy slice into raw
-		if pkScript[33] == txscript.OP_CHECKSIGVERIFY && pkScript[34] >= txscript.OP_1 && pkScript[34] <= txscript.OP_8 {
-			isPubKeyVerify = true
-		}
 	}
 
 	p := uint(0)
@@ -113,8 +170,6 @@ func ExtractPkScriptForNFTJubilee(pkScript []byte, nfts []NFTData) []NFTData {
 
 		tags := make(map[string]bool)
 		nft := NFTData{IsStutter: stutter} // value type, no heap alloc
-		nft.TapScriptPk = tapScriptPk
-		nft.IsKeyVerify = isPubKeyVerify
 
 		// reset
 		prefix0 = txscript.OP_TRUE

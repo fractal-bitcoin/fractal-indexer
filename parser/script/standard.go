@@ -2,6 +2,8 @@ package script
 
 import "encoding/binary"
 
+const TaprootDustSatoshi = 330
+
 // ClassifyStandardDust reports whether a UTXO with the given scriptType and satoshi
 // qualifies as "standard dust" and can be omitted from Pika storage.
 // Criteria: one of {P2WPKH=294, P2TR=330, P2PKH=546} with the exact dust satoshi.
@@ -10,7 +12,7 @@ func ClassifyStandardDust(scriptType []byte, satoshi uint64) bool {
 	switch {
 	case isPayToWitnessPubKeyHash(scriptType) && satoshi == 294:
 		return true
-	case isPayToTaproot(scriptType) && satoshi == 330:
+	case isPayToTaproot(scriptType) && satoshi == TaprootDustSatoshi:
 		return true
 	case isPubkeyHash(scriptType) && satoshi == 546:
 		return true
@@ -68,7 +70,7 @@ func InferDustFromInput(scriptSig, witness []byte) (uint64, bool) {
 			// P2TR keypath: single 64 or 65 byte schnorr signature
 			item0Len, _ := decodeWitnessVarInt(witness[off:])
 			if item0Len == 64 || item0Len == 65 {
-				return 330, true
+				return TaprootDustSatoshi, true
 			}
 			return 0, false
 		}
@@ -90,7 +92,7 @@ func InferDustFromInput(scriptSig, witness []byte) (uint64, bool) {
 				case !hasAnnex && (lead == 0x02 || lead == 0x03):
 					return 294, true // P2WPKH: compressed pubkey
 				case hasAnnex || lead >= 0xc0:
-					return 330, true // P2TR script-path: single-leaf control block (33B = 1+32)
+					return TaprootDustSatoshi, true // P2TR script-path: single-leaf control block (33B = 1+32)
 				}
 				return 0, false // ambiguous 33B item, not a known standard type
 			}
@@ -115,7 +117,7 @@ func InferDustFromInput(scriptSig, witness []byte) (uint64, bool) {
 			return 0, false
 		}
 		if hasAnnex || witness[cur] >= 0xc0 { // annex identifies Taproot even for unknown leaf versions
-			return 330, true
+			return TaprootDustSatoshi, true
 		}
 		return 0, false
 	}

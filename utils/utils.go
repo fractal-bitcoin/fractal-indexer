@@ -86,44 +86,6 @@ func NewTxWit(txwitraw []byte) (wits []*model.TxWit, offset uint) {
 	return
 }
 
-// getWitNFTScript extracts the NFT script from witness data without allocating.
-// It tracks the last 3 script positions using a ring buffer.
-func getWitNFTScript(witraw []byte) (nftScript []byte, ok bool) {
-	cnt, cntsize := DecodeVarIntForBlock(witraw)
-	offset := cntsize
-
-	if cnt < 2 {
-		return nil, false
-	}
-
-	type span struct{ start, end uint }
-	var ring [3]span
-
-	for i := uint(0); i < cnt; i++ {
-		slen, slensize := DecodeVarIntForBlock(witraw[offset:])
-		offset += slensize
-		ring[2] = ring[1]
-		ring[1] = ring[0]
-		ring[0] = span{offset, offset + slen}
-		offset += slen
-	}
-
-	if offset != uint(len(witraw)) {
-		return nil, false
-	}
-
-	last := ring[0]
-	hasAnnex := last.end > last.start && witraw[last.start] == 0x50
-	if hasAnnex && cnt < 3 {
-		return nil, false
-	}
-
-	if hasAnnex {
-		return witraw[ring[2].start:ring[2].end], true
-	}
-	return witraw[ring[1].start:ring[1].end], true
-}
-
 // before jubilee
 func EncodeTxNFT(tx *model.Tx) {
 	for vin := range tx.TxIns {
@@ -135,8 +97,8 @@ func EncodeTxNFT(tx *model.Tx) {
 			break
 		}
 
-		nftScript, ok := getWitNFTScript(tx.TxIns[vin].ScriptWitness)
-		if !ok {
+		nftScript, _, _ := scriptDecoder.NFTWitnessScript(tx.TxIns[vin].ScriptWitness)
+		if len(nftScript) == 0 {
 			break
 		}
 
@@ -161,8 +123,8 @@ func EncodeTxNFTAfterJubilee(tx *model.Tx, height uint32, slab []scriptDecoder.N
 			continue
 		}
 
-		nftScript, ok := getWitNFTScript(tx.TxIns[vin].ScriptWitness)
-		if !ok {
+		nftScript, _, _ := scriptDecoder.NFTWitnessScript(tx.TxIns[vin].ScriptWitness)
+		if len(nftScript) == 0 {
 			continue
 		}
 

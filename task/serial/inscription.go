@@ -10,6 +10,7 @@ import (
 	"fractal-indexer/rdb"
 	"fractal-indexer/utils"
 
+	"github.com/btcsuite/btcd/txscript"
 	redis "github.com/go-redis/redis/v8"
 	"go.uber.org/zap"
 )
@@ -287,8 +288,30 @@ func ParseBlockTxNFTsInAndOutSerial(block *model.Block) {
 		invalidTxParentNFT(tx, block.ParseData.SpentUtxoDataMap, newParentId2CreateKey)
 
 		// insert created NFT
+		var tapScriptPk []byte
 		for createIdxInTx := range tx.NewNFTDataCreated {
 			nft := &tx.NewNFTDataCreated[createIdxInTx]
+			// Witness decoding groups inscriptions by input in ascending vin order.
+			if createIdxInTx == 0 || nft.InTxVin != tx.NewNFTDataCreated[createIdxInTx-1].InTxVin {
+				tapScriptPk = nil
+				input := &tx.TxIns[nft.InTxVin]
+				prevout := block.ParseData.SpentUtxoDataMap[input.InputOutpointKey]
+				if prevout != nil {
+					prevoutPkScript := prevout.PkScript
+					if prevout.IsStandardDustStub {
+						prevoutPkScript = nil
+						if prevout.Satoshi == scriptDecoder.TaprootDustSatoshi {
+							// The node validated the actual output key and script commitment.
+							virtualPkScript := [34]byte{txscript.OP_1, txscript.OP_DATA_32}
+							prevoutPkScript = virtualPkScript[:]
+						}
+					}
+					tapScriptPk = scriptDecoder.VerifiedTapScriptKey(prevoutPkScript, input.ScriptSig, input.ScriptWitness)
+				}
+			}
+			nft.TapScriptPk = tapScriptPk
+			nft.IsKeyVerify = tapScriptPk != nil
+
 			if block.Height >= constant.JUBILEE_ACTIVATION_HEIGHT {
 				if nft.IsCursed {
 					nft.IsCursed = false
