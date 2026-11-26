@@ -59,7 +59,7 @@ func (bc *Blockchain) InitLongestChainBlockByHeader(blocksReady chan *model.Bloc
 
 	blocksTotal := bc.MainChainHeight + 1
 
-	if endBlockHeight == 0 {
+	if endBlockHeight == 0 || endBlockHeight > blocksTotal {
 		endBlockHeight = blocksTotal
 	}
 
