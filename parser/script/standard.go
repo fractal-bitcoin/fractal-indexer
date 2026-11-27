@@ -2,6 +2,8 @@ package script
 
 import "encoding/binary"
 
+const TaprootDustSatoshi = 330
+
 // ClassifyStandardDust reports whether a UTXO with the given scriptType and satoshi
 // qualifies as "standard dust" and can be omitted from Pika storage.
 // Criteria: one of {P2WPKH=294, P2TR=330, P2PKH=546} with the exact dust satoshi.
@@ -10,7 +12,7 @@ func ClassifyStandardDust(scriptType []byte, satoshi uint64) bool {
 	switch {
 	case isPayToWitnessPubKeyHash(scriptType) && satoshi == 294:
 		return true
-	case isPayToTaproot(scriptType) && satoshi == 330:
+	case isPayToTaproot(scriptType) && satoshi == TaprootDustSatoshi:
 		return true
 	case isPubkeyHash(scriptType) && satoshi == 546:
 		return true
@@ -23,10 +25,12 @@ func ClassifyStandardDust(scriptType []byte, satoshi uint64) bool {
 // Only called when Pika returns nil for an outpoint key.
 //
 // Inference rules (must be symmetric with ClassifyStandardDust):
-//   P2WPKH: witness=2 items [sig, 33B pubkey], scriptSig empty   → 294
-//   P2TR keypath: witness=1 item [64/65B sig], scriptSig empty   → 330
-//   P2TR script-path: witness≥2 items, last byte[0]≥0xc0        → 330
-//   P2PKH: scriptSig=[sig][pubkey], witness empty/absent         → 546
+//
+//	Taproot annex: remove the final 0x50-prefixed item before classifying.
+//	P2WPKH: witness=2 items [sig, 33B pubkey], scriptSig empty   → 294
+//	P2TR keypath: witness=1 item [64/65B sig], scriptSig empty   → 330
+//	P2TR script-path: witness≥2 items, control prefix≥0xc0 or annex present → 330
+//	P2PKH: scriptSig=[sig][pubkey], witness empty/absent         → 546
 func InferDustFromInput(scriptSig, witness []byte) (uint64, bool) {
 	itemCount := witnessItems(witness)
 	hasSig := len(scriptSig) > 0
@@ -38,12 +42,35 @@ func InferDustFromInput(scriptSig, witness []byte) (uint64, bool) {
 
 	if itemCount > 0 && !hasSig {
 		off := uint(witnessVarIntLen(witness[0])) // skip item count varint
+		hasAnnex := false
+		if itemCount >= 2 {
+			// Locate the final item by parsing lengths, not by searching for 0x50.
+			cur := off
+			for i := uint(0); i < itemCount; i++ {
+				if cur >= uint(len(witness)) {
+					return 0, false
+				}
+				start := cur
+				l, s := decodeWitnessVarInt(witness[cur:])
+				if s == 0 || l > uint(len(witness))-cur-s {
+					return 0, false
+				}
+				cur += s
+				if i == itemCount-1 && l > 0 && witness[cur] == 0x50 {
+					hasAnnex = true
+					witness = witness[:start]
+					itemCount--
+					break
+				}
+				cur += l
+			}
+		}
 
 		if itemCount == 1 {
 			// P2TR keypath: single 64 or 65 byte schnorr signature
 			item0Len, _ := decodeWitnessVarInt(witness[off:])
 			if item0Len == 64 || item0Len == 65 {
-				return 330, true
+				return TaprootDustSatoshi, true
 			}
 			return 0, false
 		}
@@ -62,10 +89,10 @@ func InferDustFromInput(scriptSig, witness []byte) (uint64, bool) {
 			if item1Len == 33 && off < uint(len(witness)) {
 				lead := witness[off]
 				switch {
-				case lead == 0x02 || lead == 0x03:
+				case !hasAnnex && (lead == 0x02 || lead == 0x03):
 					return 294, true // P2WPKH: compressed pubkey
-				case lead >= 0xc0:
-					return 330, true // P2TR script-path: single-leaf control block (33B = 1+32)
+				case hasAnnex || lead >= 0xc0:
+					return TaprootDustSatoshi, true // P2TR script-path: single-leaf control block (33B = 1+32)
 				}
 				return 0, false // ambiguous 33B item, not a known standard type
 			}
@@ -73,8 +100,9 @@ func InferDustFromInput(scriptSig, witness []byte) (uint64, bool) {
 			// fall through to the general script-path check below.
 		}
 
-		// P2TR script-path with itemCount >= 2: the last item is the control block
-		// whose first byte is >= 0xc0. Reset cursor to start of items.
+		// P2TR script-path with itemCount >= 2: the last item is the control block.
+		// An annex also identifies Taproot when the leaf version is unknown.
+		// Reset cursor to start of items.
 		cur := uint(witnessVarIntLen(witness[0]))
 		for i := uint(0); i < itemCount-1; i++ {
 			l, s := decodeWitnessVarInt(witness[cur:])
@@ -88,8 +116,8 @@ func InferDustFromInput(scriptSig, witness []byte) (uint64, bool) {
 		if s == 0 || lastLen == 0 || cur >= uint(len(witness)) {
 			return 0, false
 		}
-		if witness[cur] >= 0xc0 { // control block leading byte: 0xc0 | leaf_version
-			return 330, true
+		if hasAnnex || witness[cur] >= 0xc0 { // annex identifies Taproot even for unknown leaf versions
+			return TaprootDustSatoshi, true
 		}
 		return 0, false
 	}

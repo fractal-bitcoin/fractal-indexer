@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fractal-indexer/constant"
 	"fractal-indexer/model"
 	scriptDecoder "fractal-indexer/parser/script"
 	"hash"
 	"sync"
+
+	"github.com/bytedance/sonic"
 )
 
 var sha256Pool = sync.Pool{
@@ -83,44 +86,6 @@ func NewTxWit(txwitraw []byte) (wits []*model.TxWit, offset uint) {
 	return
 }
 
-// getWitNFTScript extracts the NFT script from witness data without allocating.
-// It tracks the last 3 script positions using a ring buffer.
-func getWitNFTScript(witraw []byte) (nftScript []byte, ok bool) {
-	cnt, cntsize := DecodeVarIntForBlock(witraw)
-	offset := cntsize
-
-	if cnt < 2 {
-		return nil, false
-	}
-
-	type span struct{ start, end uint }
-	var ring [3]span
-
-	for i := uint(0); i < cnt; i++ {
-		slen, slensize := DecodeVarIntForBlock(witraw[offset:])
-		offset += slensize
-		ring[2] = ring[1]
-		ring[1] = ring[0]
-		ring[0] = span{offset, offset + slen}
-		offset += slen
-	}
-
-	if offset != uint(len(witraw)) {
-		return nil, false
-	}
-
-	last := ring[0]
-	hasAnnex := last.end > last.start && witraw[last.start] == 0x50
-	if hasAnnex && cnt < 3 {
-		return nil, false
-	}
-
-	if hasAnnex {
-		return witraw[ring[2].start:ring[2].end], true
-	}
-	return witraw[ring[1].start:ring[1].end], true
-}
-
 // before jubilee
 func EncodeTxNFT(tx *model.Tx) {
 	for vin := range tx.TxIns {
@@ -132,8 +97,8 @@ func EncodeTxNFT(tx *model.Tx) {
 			break
 		}
 
-		nftScript, ok := getWitNFTScript(tx.TxIns[vin].ScriptWitness)
-		if !ok {
+		nftScript, _, _ := scriptDecoder.NFTWitnessScript(tx.TxIns[vin].ScriptWitness)
+		if len(nftScript) == 0 {
 			break
 		}
 
@@ -158,8 +123,8 @@ func EncodeTxNFTAfterJubilee(tx *model.Tx, height uint32, slab []scriptDecoder.N
 			continue
 		}
 
-		nftScript, ok := getWitNFTScript(tx.TxIns[vin].ScriptWitness)
-		if !ok {
+		nftScript, _, _ := scriptDecoder.NFTWitnessScript(tx.TxIns[vin].ScriptWitness)
+		if len(nftScript) == 0 {
 			continue
 		}
 
@@ -241,43 +206,7 @@ func isCursed(nft *scriptDecoder.NFTData) bool {
 	return false
 }
 
-// jsonValueBytes finds "key":"value" in simple JSON and returns value as []byte (zero-alloc).
-func jsonValueBytes(data []byte, key []byte) []byte {
-	idx := bytes.Index(data, key)
-	if idx < 0 {
-		return nil
-	}
-	pos := idx + len(key)
-	// skip whitespace and colon
-	for pos < len(data) && (data[pos] == ' ' || data[pos] == '\t' || data[pos] == '\n' || data[pos] == '\r' || data[pos] == ':') {
-		pos++
-	}
-	if pos >= len(data) || data[pos] != '"' {
-		return nil
-	}
-	pos++ // skip opening quote
-	end := pos
-	for end < len(data) && data[end] != '"' {
-		if data[end] == '\\' {
-			end++ // skip escaped char
-		}
-		end++
-	}
-	return data[pos:end]
-}
-
 var (
-	jsonKeyP    = []byte(`"p"`)
-	jsonKeyOp   = []byte(`"op"`)
-	jsonKeyTick = []byte(`"tick"`)
-
-	valBRC20     = []byte("brc-20")
-	valBRC20Mod  = []byte("brc20-module")
-	valBRC20Swap = []byte("brc20-swap")
-	valMint      = []byte("mint")
-	valTransfer  = []byte("transfer")
-	valCondAppr  = []byte("conditional-approve")
-
 	// fast-path prefixes for common brc-20 mint/transfer
 	mintPrefix     = []byte(`{"p":"brc-20","op":"mint","tick":"`)
 	transferPrefix = []byte(`{"p":"brc-20","op":"transfer","tick":"`)
@@ -366,39 +295,32 @@ func isBRC20(nft *scriptDecoder.NFTData) (base, ext, mint, transfer bool) {
 		return true, false, isMint, isTransfer
 	}
 
-	// slow path: general byte scanning
-	proto := jsonValueBytes(content, jsonKeyP)
-	if proto == nil {
+	var fields map[string]json.RawMessage
+	if err := sonic.ConfigStd.Unmarshal(content, &fields); err != nil {
 		return
 	}
 
-	if bytes.Equal(proto, valBRC20) {
-		tick := jsonValueBytes(content, jsonKeyTick)
-		if len(tick) == 0 {
+	// Match the raw protocol value so escaped spellings are rejected.
+	switch string(fields["p"]) {
+	case `"brc-20"`:
+		var tick string
+		if err := sonic.ConfigStd.Unmarshal(fields["tick"], &tick); err != nil || tick == "" {
 			return
 		}
 		base = true
-		op := jsonValueBytes(content, jsonKeyOp)
-		if bytes.Equal(op, valMint) {
-			mint = true
-		} else if bytes.Equal(op, valTransfer) {
-			transfer = true
+		var op string
+		if err := sonic.ConfigStd.Unmarshal(fields["op"], &op); err == nil {
+			mint = op == "mint"
+			transfer = op == "transfer"
 		}
-		return
-	}
-
-	if bytes.Equal(proto, valBRC20Mod) {
+	case `"brc20-module"`:
 		base = true
-		return
-	}
-
-	if bytes.Equal(proto, valBRC20Swap) {
+	case `"brc20-swap"`:
 		base = true
-		op := jsonValueBytes(content, jsonKeyOp)
-		if bytes.Equal(op, valCondAppr) {
-			ext = true
+		var op string
+		if err := sonic.ConfigStd.Unmarshal(fields["op"], &op); err == nil {
+			ext = op == "conditional-approve"
 		}
-		return
 	}
 
 	return

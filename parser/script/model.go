@@ -87,6 +87,7 @@ type NFTData struct {
 	IsPushnum          bool
 	IsStutter          bool
 	IsReinscription    bool
+	IsPointerOverflow  bool // Parsing-only: the pointer has nonzero bytes beyond uint64.
 
 	HasPointer         bool
 	HasParent          bool

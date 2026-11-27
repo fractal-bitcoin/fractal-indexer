@@ -53,10 +53,7 @@ func FromUint128(u uint128.Decimal) *Decimal {
 	if u.IsZero() {
 		return nil
 	}
-	hi := NewDecimal(u.Hi, u.Precision)
-	lo := NewDecimal(u.Lo, u.Precision)
-	m64 := NewDecimal(math.MaxUint64, u.Precision)
-	return hi.Mul(m64).Add(lo)
+	return &Decimal{Precision: u.Precision, Value: u.Big()}
 }
 
 // FromString creates a Decimal instance from a string

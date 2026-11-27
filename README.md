@@ -73,6 +73,12 @@ GOCACHE=$(pwd)/.gocache go build -v fractal-indexer 2>&1
 
 ## Run Indexer
 
+The inscription key verification flag relies on the RPC node having validated the
+block's actual witness under Taproot consensus rules. Use a trusted node with full
+script validation for the indexed range. A standard dust stub restored as
+330 sat is treated as P2TR and undergoes the same witness checks.
+Previously indexed events require replay to apply this check.
+
 Start the indexer in default mode:
 
 ```sh

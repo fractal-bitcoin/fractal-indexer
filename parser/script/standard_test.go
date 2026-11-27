@@ -113,6 +113,52 @@ func TestInferDustFromInput_P2TR_Keypath_65(t *testing.T) {
 	}
 }
 
+func TestInferDustFromInput_Annex(t *testing.T) {
+	control := make([]byte, 33)
+	control[0] = 0xc0
+	largeControl := make([]byte, 65)
+	largeControl[0] = 0xc1
+	unknownControl := make([]byte, 33)
+	unknownControl[0] = 0x02 // An annex rules out P2WPKH, even with this leaf version.
+	sigStartingWith50 := make([]byte, 64)
+	sigStartingWith50[0] = 0x50
+
+	// Use CompactSize for an annex too large for buildWitness's one-byte lengths.
+	largeAnnex := buildWitness(make([]byte, 64))
+	largeAnnex[0] = 2
+	largeAnnex = append(largeAnnex, 0xfd, 0x00, 0x01)
+	largeAnnex = append(largeAnnex, 0x50)
+	largeAnnex = append(largeAnnex, make([]byte, 255)...)
+
+	tests := []struct {
+		name    string
+		witness []byte
+		wantOK  bool
+	}{
+		{"keypath_64", buildWitness(make([]byte, 64), []byte{0x50}), true},
+		{"keypath_65", buildWitness(make([]byte, 65), []byte{0x50, 0x01}), true},
+		{"scriptpath_no_args", buildWitness([]byte{0x51}, control, []byte{0x50}), true},
+		{"scriptpath_with_args", buildWitness([]byte{0x50}, []byte{0x51}, control, []byte{0x50}), true},
+		{"scriptpath_large_control", buildWitness([]byte{0x51}, largeControl, []byte{0x50}), true},
+		{"scriptpath_unknown_leaf", buildWitness([]byte{0x51}, unknownControl, []byte{0x50}), true},
+		{"large_annex", largeAnnex, true},
+		{"single_item_starting_with_50", buildWitness(sigStartingWith50), true},
+		{"empty_final_item", buildWitness(make([]byte, 64), nil), false},
+		{"non_final_50", buildWitness([]byte{0x50}, []byte{0x51}), false},
+		{"invalid_keypath_length", buildWitness(make([]byte, 63), []byte{0x50}), false},
+		{"truncated_annex", []byte{2, 1, 0x51, 2, 0x50}, false},
+		{"truncated_item_length", []byte{2, 0xfd}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sat, ok := InferDustFromInput(nil, tt.witness)
+			if ok != tt.wantOK || (ok && sat != 330) {
+				t.Fatalf("got (%d, %v), want (330, %v)", sat, ok, tt.wantOK)
+			}
+		})
+	}
+}
+
 func TestInferDustFromInput_P2TR_ScriptPath(t *testing.T) {
 	// script-path: [<input>, <script>, <control_block>]
 	input := make([]byte, 32)

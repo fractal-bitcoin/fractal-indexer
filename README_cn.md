@@ -73,6 +73,10 @@ GOCACHE=$(pwd)/.gocache go build -v fractal-indexer 2>&1
 
 ## 运行 Indexer
 
+铭文的验签标记依赖 RPC 节点已按 Taproot 共识规则验证区块实际包含的 witness。
+请使用已对索引范围执行完整脚本验证的可信节点。恢复为 330 sat 的标准 dust 记录按 P2TR
+处理，并执行同样的 witness 检查。已索引的历史事件需要回放区块才能应用这项检查。
+
 默认启动 indexer：
 
 ```sh
